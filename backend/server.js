@@ -3,26 +3,17 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import { Pool } from "pg";
-import { makeInstamojo, verifyWebhookMac, isVerifiedPaid } from "./provider.js";
 
 const {
   DATABASE_URL,
-  INSTAMOJO_API_KEY,
-  INSTAMOJO_AUTH_TOKEN,
-  INSTAMOJO_BASE_URL = "https://www.instamojo.com",
   PUBLIC_BACKEND_URL,
   FRONTEND_ORIGIN,
-  INSTAMOJO_PRIVATE_SALT = "",
   PORT = 8080,
   NODE_ENV = "development",
 } = process.env;
 
-const amountPaise = Number(process.env.AMOUNT_PAISE || 29900);
-
 for (const [key, value] of Object.entries({
   DATABASE_URL,
-  INSTAMOJO_API_KEY,
-  INSTAMOJO_AUTH_TOKEN,
   PUBLIC_BACKEND_URL,
   FRONTEND_ORIGIN,
 })) {
@@ -31,8 +22,6 @@ for (const [key, value] of Object.entries({
   }
 }
 
-if (!Number.isInteger(amountPaise) || amountPaise < 900)
-  throw new Error("Invalid AMOUNT_PAISE");
 const backendOrigin = new URL(PUBLIC_BACKEND_URL).origin;
 if (NODE_ENV === "production" && !backendOrigin.startsWith("https://"))
   throw new Error("Production backend must use HTTPS");
@@ -41,11 +30,6 @@ const pool = new Pool({
   connectionString: DATABASE_URL,
   max: 5,
   connectionTimeoutMillis: 8000,
-});
-const provider = makeInstamojo({
-  baseUrl: INSTAMOJO_BASE_URL.trim(),
-  apiKey: INSTAMOJO_API_KEY.trim(),
-  authToken: INSTAMOJO_AUTH_TOKEN.trim(),
 });
 const app = express();
 app.disable("x-powered-by");
@@ -96,8 +80,6 @@ const validId = (s) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     s,
   );
-const validPaymentId = (s) =>
-  typeof s === "string" && /^[a-zA-Z0-9_-]{6,100}$/.test(s);
 function plainError(res, code, text) {
   return res.status(code).json({ error: text });
 }
@@ -105,7 +87,7 @@ function plainError(res, code, text) {
 app.get("/health", (_req, res) =>
   res.json({
     ok: true,
-    environment: INSTAMOJO_BASE_URL.includes("test.") ? "sandbox" : "live",
+    environment: NODE_ENV,
   }),
 );
 app.post("/api/register", async (req, res) => {
@@ -131,90 +113,20 @@ app.post("/api/register", async (req, res) => {
       400,
       "Please check name, adult age, WhatsApp number, email, batch and consent.",
     );
-  let regId = null;
   try {
     const registration = await pool.query(
-      `INSERT INTO public.registrations(full_name,age,whatsapp_number,preferred_batch,consent_given) VALUES($1,$2,$3,$4,true) RETURNING id`,
+      `INSERT INTO public.registrations(full_name,age,whatsapp_number,preferred_batch,consent_given,registration_mode) VALUES($1,$2,$3,$4,true,'free') RETURNING id`,
       [cleanName, cleanAge, `+91${cleanPhone}`, batch],
     );
-    regId = registration.rows[0].id;
-    const request = await provider.createPayment({
-      registrationId: regId,
-      name: cleanName,
-      phone: cleanPhone,
-      email: cleanEmail,
-      amountRupees: amountPaise / 100,
-      redirectUrl: `${backendOrigin}/payment/return`,
-      webhookUrl: INSTAMOJO_PRIVATE_SALT
-        ? `${backendOrigin}/api/instamojo/webhook`
-        : null,
+    const regId = registration.rows[0].id;
+    return res.status(201).json({
+      confirmationUrl: `${backendOrigin}/registration/complete?id=${encodeURIComponent(regId)}`,
     });
-    await pool.query(
-      `INSERT INTO public.payments(registration_id,provider,payment_request_id,amount_paise,currency,status) VALUES($1,'instamojo',$2,$3,'INR','pending')`,
-      [regId, request.id, amountPaise],
-    );
-    return res.status(201).json({ checkoutUrl: request.url });
   } catch (error) {
-    console.error("Register/payment creation failed:", error);
-    console.error("Underlying cause:", error.cause);
-    return plainError(
-      res,
-      502,
-      "Unable to start checkout right now. Please retry.",
-    );
+    console.error("Registration failed:", error.message);
+    return plainError(res, 502, "Unable to complete registration right now. Please retry.");
   }
 });
-
-async function confirmPayment(requestId, paymentId) {
-  if (!validPaymentId(requestId) || !validPaymentId(paymentId)) return false;
-  const record = await pool.query(
-    `SELECT p.id,p.amount_paise,p.registration_id,p.status FROM public.payments p WHERE p.payment_request_id=$1`,
-    [requestId],
-  );
-  const row = record.rows[0];
-  if (!row) return false;
-  if (row.status === "paid") {
-    const prior = await pool.query(
-      "SELECT payment_id FROM public.payments WHERE id=$1",
-      [row.id],
-    );
-    return prior.rows[0]?.payment_id === paymentId;
-  }
-  const [payment, request] = await Promise.all([
-    provider.getPayment(paymentId, requestId),
-    provider.getRequest(requestId),
-  ]);
-  if (
-    !isVerifiedPaid({
-      payment,
-      request,
-      requestId,
-      paymentId,
-      amountPaise: row.amount_paise,
-    })
-  )
-    return false;
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const updated = await client.query(
-      `UPDATE public.payments SET status='paid',payment_id=$2,verified_at=NOW(),updated_at=NOW() WHERE id=$1 AND status='pending' RETURNING registration_id`,
-      [row.id, paymentId],
-    );
-    if (updated.rowCount === 1)
-      await client.query(
-        `UPDATE public.registrations SET payment_status='paid',updated_at=NOW() WHERE id=$1`,
-        [row.registration_id],
-      );
-    await client.query("COMMIT");
-    return true;
-  } catch (e) {
-    await client.query("ROLLBACK");
-    throw e;
-  } finally {
-    client.release();
-  }
-}
 
 function renderResult(res, success) {
   res.set("Cache-Control", "no-store");
@@ -237,12 +149,12 @@ function renderResult(res, success) {
 
   const title = success
     ? "Enrollment Confirmed!"
-    : "Payment not confirmed";
+    : "Registration not confirmed";
 
   const content = success
     ? `
       <div class="icon success">✓</div>
-      <span class="tag">PAYMENT SUCCESSFUL</span>
+      <span class="tag">REGISTRATION SUCCESSFUL</span>
 
       <h1>Enrollment Confirmed!</h1>
 
@@ -255,7 +167,7 @@ function renderResult(res, success) {
         <div>📅 <strong>Starts:</strong> 7 December 2026</div>
         <div>👨‍🏫 <strong>Coach:</strong> Anand</div>
         <div>🎥 <strong>Mode:</strong> Online Live Sessions</div>
-        <div>✅ <strong>Status:</strong> Payment Verified</div>
+        <div>✅ <strong>Status:</strong> Free Enrollment Confirmed</div>
       </div>
 
       <h3>What's next?</h3>
@@ -286,11 +198,10 @@ function renderResult(res, success) {
     `
     : `
       <div class="icon warning">!</div>
-      <h1>Payment not confirmed</h1>
+      <h1>Registration not confirmed</h1>
       <p>
-        We have not verified your payment yet.
-        If your account was charged, please do not
-        make another payment.
+        We could not confirm your registration.
+        Please contact Shilpakar Support for assistance.
       </p>
       <a class="btn"
          href="https://wa.me/917400009160">
@@ -466,28 +377,18 @@ function renderResult(res, success) {
   `);
 }
 
-app.get("/payment/return", async (req, res) => {
-  const requestId = req.query.payment_request_id,
-    paymentId = req.query.payment_id;
+app.get("/registration/complete", async (req, res) => {
+  const id = req.query.id;
+  if (!validId(id)) return renderResult(res, false);
   try {
-    return renderResult(res, await confirmPayment(requestId, paymentId));
+    const record = await pool.query(
+      "SELECT id FROM public.registrations WHERE id=$1 AND registration_mode='free'",
+      [id],
+    );
+    return renderResult(res, record.rowCount === 1);
   } catch (error) {
-    console.error("Payment return verification failed:", error.message);
+    console.error("Registration confirmation failed:", error.message);
     return renderResult(res, false);
-  }
-});
-app.post("/api/instamojo/webhook", async (req, res) => {
-  if (!INSTAMOJO_PRIVATE_SALT) return res.sendStatus(503);
-  if (!verifyWebhookMac(req.body, INSTAMOJO_PRIVATE_SALT))
-    return res.sendStatus(401);
-  const { payment_request_id, payment_id, status } = req.body;
-  try {
-    if (status === "Credit")
-      await confirmPayment(payment_request_id, payment_id);
-    return res.sendStatus(200);
-  } catch (error) {
-    console.error("Webhook processing failed:", error.message);
-    return res.sendStatus(503);
   }
 });
 app.use((_req, res) => res.sendStatus(404));

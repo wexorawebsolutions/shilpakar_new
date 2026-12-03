@@ -6,10 +6,10 @@
       name="viewport"
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
-    <title>15 Days Water Challenge Online | ₹299 | Shilpkar Fitness</title>
+    <title>15 Days Water Challenge Online | Free Registration | Shilpkar Fitness</title>
     <meta
       name="description"
-      content="Join Shilpkar Fitness 15 Days Water Challenge starting 7 December 2026. Online fitness, hydration awareness, healthy diet guidance and wellness sessions with Coach Anand. Register for ₹299."
+      content="Join Shilpkar Fitness 15 Days Water Challenge starting 7 December 2026. Online fitness, hydration awareness, healthy diet guidance and wellness sessions with Coach Anand. Register for free."
     />
     <meta name="theme-color" content="#F07820" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -1216,7 +1216,7 @@
           <li><a href="#coach">Coach Anand</a></li>
           <li><a href="#faqs">FAQs</a></li>
         </ul>
-        <a class="btn" href="#register">Register ₹299</a>
+        <a class="btn" href="#register">Register Free</a>
       </div>
     </nav>
 
@@ -1256,7 +1256,7 @@
             ><span>🥗 Healthy Diet Guidance</span>
           </div>
           <div class="price h">
-            <s>₹850</s><b>₹299</b><small>Special Fee</small>
+            <b>FREE</b><small>Registration</small>
           </div>
           <div class="cd h" id="cd">
             <div><b>00</b><small>Days</small></div>
@@ -1289,7 +1289,7 @@
         <div><b data-n="15">0</b><small>Days Program</small></div>
         <div><b data-n="6">0</b><small>Daily Batches</small></div>
         <div><b data-n="15">0</b><small>Years Fitness Experience</small></div>
-        <div><b data-n="299">0</b><small>Special Fee ₹</small></div>
+        <div><b>FREE</b><small>Registration</small></div>
       </div>
     </div>
 
@@ -1522,7 +1522,7 @@
         <p class="sub rv">Starts 7th December 2026 · Online on YouTube</p>
 
         <form class="fm rv" id="f">
-          <div class="fp"><s>₹850</s> <b>₹299</b> only</div>
+          <div class="fp"><b>FREE</b> Registration</div>
 
           <label>Full name</label>
           <input id="n" required placeholder="Your name" />
@@ -1567,10 +1567,10 @@
           </label>
 
           <button class="btn" id="payBtn" type="submit">
-            Pay ₹299 Securely →
+            Register Free →
           </button>
 
-          <p class="pay">🔒 Secure payment through Instamojo</p>
+          <p class="pay">No payment required · Free enrollment</p>
         </form>
       </div>
     </section>
@@ -1636,10 +1636,9 @@
           </p>
         </details>
         <details class="rv">
-          <summary>How do I pay?</summary>
+          <summary>Is registration free?</summary>
           <p>
-            The special fee is ₹299 via UPI or payment link. You will get a
-            confirmation on WhatsApp or email.
+            Yes. Registration is completely free. Join the official WhatsApp group after registering.
           </p>
         </details>
         <details class="rv">
@@ -1699,7 +1698,7 @@
     <div class="sticky" id="st">
       <div>
         <b>15 Days Water Challenge</b
-        ><small><s>₹850</s> ₹299 · Starts 7 Dec</small>
+        ><small>FREE · Starts 7 Dec</small>
       </div>
       <a class="btn" href="#register">Join Now</a>
     </div>
@@ -1826,7 +1825,7 @@
 
         const button = document.getElementById("payBtn");
         button.disabled = true;
-        button.textContent = "Preparing secure checkout...";
+        button.textContent = "Completing registration...";
 
         try {
           const response = await fetch(`${API_URL}/api/register`, {
@@ -1846,16 +1845,16 @@
 
           const data = await response.json();
 
-          if (!response.ok || !data.checkoutUrl) {
-            throw new Error(data.error || "Checkout unavailable");
+          if (!response.ok || !data.confirmationUrl) {
+            throw new Error(data.error || "Registration unavailable");
           }
 
-          // Redirect to the checkout returned by our backend.
-          window.location.assign(data.checkoutUrl);
+          // Open the confirmed enrollment page.
+          window.location.assign(data.confirmationUrl);
         } catch (error) {
           alert(error.message);
           button.disabled = false;
-          button.textContent = "Pay ₹299 Securely →";
+          button.textContent = "Register Free →";
         }
       };
 
